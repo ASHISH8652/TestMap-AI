@@ -1,0 +1,21 @@
+{
+    "model_name": "TasteMap AI Content-Based Recommender",
+    "algorithm": "TF-IDF + Cosine Similarity + KNN",
+    "similarity_metric": "cosine",
+    "distance_metric": "cosine",
+    "number_of_restaurants": 9542,
+    "number_of_cuisine_features": 145,
+    "default_recommendations": 5,
+    "ranking_weights": {
+        "cuisine_similarity": 0.6,
+        "rating": 0.25,
+        "popularity": 0.15
+    },
+    "location_budget_weights": {
+        "cuisine_similarity": 0.5,
+        "rating": 0.2,
+        "popularity": 0.1,
+        "distance": 0.1,
+        "budget": 0.1
+    }
+}

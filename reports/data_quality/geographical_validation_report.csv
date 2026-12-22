@@ -1,0 +1,9 @@
+Geographical Check,Result
+Total Restaurants,9551
+Missing Coordinates,0
+Zero Coordinate Records,499
+Invalid Coordinate Records,0
+Usable Location Records,9052
+Unusable Location Records,499
+Shared Coordinate Locations,228
+Potential Geographic Outliers,91

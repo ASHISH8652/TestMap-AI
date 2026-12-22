@@ -1,0 +1,32 @@
+
+TASTEMAP AI - DATA PROCESSING SUMMARY
+=====================================
+
+Total Restaurants: 9551
+
+Total Cities: 141
+
+Total Countries: 15
+
+Total Cuisine Labels: 19719
+
+Restaurants With Ratings: 7403
+
+Restaurants Without Ratings: 2148
+
+Restaurants With Valid Coordinates:
+9052
+
+Restaurants Without Valid Coordinates:
+499
+
+Duplicate Restaurant IDs:
+0
+
+Final Application Dataset Shape:
+(9551, 22)
+
+Final Recommendation Dataset Shape:
+(9551, 20)
+
+DATA PROCESSING STATUS: COMPLETED
