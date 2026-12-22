@@ -1,3 +1,4 @@
+import logging
 import numpy as np
 
 from fastapi import APIRouter, Query
@@ -5,39 +6,36 @@ from fastapi.encoders import jsonable_encoder
 
 from ..services.location_service import find_nearby_restaurants
 from ..services.recommendation_service import model_data
+from ..services.global_restaurant_service import global_restaurant_service
 
 
-# Create API router
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/api/v1/search",
     tags=["Restaurant Search"]
 )
 
 
-# Convert DataFrame into JSON-compatible records
 def dataframe_to_json_records(results):
 
-    # Replace positive and negative infinity with NaN
     results = results.replace(
         [np.inf, -np.inf],
         np.nan
     )
 
-    # Convert NaN values into None (JSON null)
     results = results.astype(object).where(
         results.notna(),
         None
     )
 
-    # Convert results into JSON-compatible records
     return jsonable_encoder(
         results.to_dict(orient="records")
     )
 
 
-# Search restaurants using filters
 @router.get("/restaurants")
-def search_restaurants(
+async def search_restaurants(
     q: str | None = None,
     city: str | None = None,
     cuisine: str | None = None,
@@ -47,10 +45,10 @@ def search_restaurants(
     limit: int = Query(default=20, ge=1, le=100)
 ):
 
-    # Create a copy of the recommendation dataset
+    # 1. Search the existing restaurant dataset first.
+
     results = model_data.copy()
 
-    # Search by restaurant name
     if q:
         results = results[
             results["restaurant_name"].astype(str).str.contains(
@@ -61,7 +59,6 @@ def search_restaurants(
             )
         ]
 
-    # Filter by city
     if city:
         results = results[
             results["city_clean"].astype(str).str.contains(
@@ -72,7 +69,6 @@ def search_restaurants(
             )
         ]
 
-    # Filter by cuisine
     if cuisine:
         results = results[
             results["cuisine_text"].astype(str).str.contains(
@@ -83,47 +79,161 @@ def search_restaurants(
             )
         ]
 
-    # Filter by price range
     if price_range is not None:
         results = results[
             results["price_range"] == price_range
         ]
 
-    # Filter by minimum rating
     if min_rating is not None:
         results = results[
             results["rating_value"] >= min_rating
         ]
 
-    # Calculate total matching restaurants
+    # 2. If the requested city is missing, use OpenStreetMap.
+
+    if city and results.empty:
+
+        try:
+            discovery = await (
+                global_restaurant_service.discover_by_preferences(
+                    preferences={
+                        "city": city
+                    },
+                    limit=100
+                )
+            )
+
+        except Exception:
+            logger.exception(
+                "Global restaurant discovery failed for %s",
+                city
+            )
+
+            discovery = {
+                "success": False,
+                "recommendations": []
+            }
+
+        if discovery.get("success"):
+
+            global_results = discovery.get(
+                "recommendations",
+                []
+            )
+
+            # Apply restaurant name and cuisine filters.
+            if q:
+                global_results = [
+                    item for item in global_results
+                    if q.lower() in (
+                        item.get("restaurant_name") or ""
+                    ).lower()
+                    or q.lower() in (
+                        item.get("cuisine_text") or ""
+                    ).lower()
+                ]
+
+            if cuisine:
+                global_results = [
+                    item for item in global_results
+                    if cuisine.lower() in (
+                        item.get("cuisine_text") or ""
+                    ).lower()
+                ]
+
+            # Convert OSM records to the existing frontend format.
+            restaurants = []
+
+            for item in global_results:
+
+                address = item.get("address") or {}
+
+                restaurants.append({
+                    "restaurant_id": item["restaurant_id"],
+                    "restaurant_name": item["restaurant_name"],
+                    "cuisine_text": item.get(
+                        "cuisine_text",
+                        "Not specified"
+                    ),
+                    "city_clean": (
+                        item.get("city_clean")
+                        or city
+                    ),
+                    "locality_clean": address.get("locality"),
+                    "rating_value": None,
+                    "has_rating": False,
+                    "price_range": None,
+                    "budget_category": "Not available",
+                    "average_cost_for_two": None,
+                    "latitude": item.get("latitude"),
+                    "longitude": item.get("longitude"),
+                    "phone": item.get("phone"),
+                    "website": item.get("website"),
+                    "opening_hours": item.get("opening_hours"),
+                    "source": "OpenStreetMap",
+                    "source_url": item.get("source_url")
+                })
+
+            # 3. Apply pagination.
+            total = len(restaurants)
+
+            start = (page - 1) * limit
+            end = start + limit
+
+            return {
+                "status": "success",
+                "total_results": total,
+                "page": page,
+                "limit": limit,
+                "restaurants": restaurants[start:end],
+                "source": "OpenStreetMap",
+                "attribution": "© OpenStreetMap contributors",
+                "message": (
+                    "Global restaurant results. "
+                    "Ratings and prices may not be available."
+                )
+            }
+
+        return {
+            "status": "success",
+            "total_results": 0,
+            "page": page,
+            "limit": limit,
+            "restaurants": [],
+            "source": "OpenStreetMap",
+            "message": discovery.get(
+                "message",
+                "No restaurants found for this location."
+            )
+        }
+
+    # 4. Otherwise, return existing dataset results.
+
     total = len(results)
 
-    # Apply pagination
     start = (page - 1) * limit
     end = start + limit
 
-    results = results.iloc[start:end]
-
-    # Convert results into JSON-compatible records
-    restaurant_records = dataframe_to_json_records(results)
+    restaurants = dataframe_to_json_records(
+        results.iloc[start:end]
+    )
 
     return {
         "status": "success",
         "total_results": total,
         "page": page,
         "limit": limit,
-        "restaurants": restaurant_records
+        "restaurants": restaurants,
+        "source": "Local Dataset"
     }
 
 
-# City autocomplete using the real restaurant dataset
 @router.get("/cities")
 def search_cities(
     q: str = Query(..., min_length=3),
     limit: int = Query(default=10, ge=1, le=20)
 ):
 
-    # Get actual city names from the dataset
     cities = (
         model_data["city_clean"]
         .dropna()
@@ -131,20 +241,16 @@ def search_cities(
         .str.strip()
     )
 
-    # Remove empty city names
     cities = cities[cities != ""]
 
-    # Match cities beginning with the entered letters
     matching_cities = cities[
         cities.str.casefold().str.startswith(
             q.strip().casefold()
         )
     ]
 
-    # Count restaurants in each matching city
     city_counts = matching_cities.value_counts().head(limit)
 
-    # Prepare city suggestions
     suggestions = [
         {
             "city": str(city).title(),
@@ -154,4 +260,6 @@ def search_cities(
         for city, count in city_counts.items()
     ]
 
-    return {"suggestions": suggestions}
+    return {
+        "suggestions": suggestions
+    }

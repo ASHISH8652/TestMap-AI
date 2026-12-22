@@ -9,22 +9,31 @@ import {
   UtensilsCrossed,
   X,
   MapPinned,
+  Globe,
+  ExternalLink,
 } from 'lucide-react'
 
 import Navbar from '../components/common/Navbar'
 import api from '../services/api'
 
 interface Restaurant {
-  restaurant_id: number
+  restaurant_id: number | string
   restaurant_name: string
   cuisine_text: string
   city_clean: string
-  locality_clean: string
+  locality_clean: string | null
   rating_value: number | null
   has_rating: boolean
   price_range: number | null
   budget_category: string
   average_cost_for_two: number | null
+  source?: string
+  source_url?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  phone?: string | null
+  website?: string | null
+  opening_hours?: string | null
 }
 
 interface RestaurantResponse {
@@ -33,6 +42,9 @@ interface RestaurantResponse {
   page: number
   limit: number
   restaurants: Restaurant[]
+  source?: string
+  attribution?: string
+  message?: string
 }
 
 interface CitySuggestion {
@@ -59,13 +71,15 @@ function Explore() {
   const [cityLoading, setCityLoading] = useState(false)
   const [error, setError] = useState('')
   const [requestVersion, setRequestVersion] = useState(0)
+  const [resultSource, setResultSource] = useState('')
+  const [attribution, setAttribution] = useState('')
 
   const cityContainerRef = useRef<HTMLDivElement>(null)
 
   const limit = 12
   const totalPages = Math.ceil(totalResults / limit)
 
-  // Fetch restaurants from the real backend
+  // Fetch restaurants from the backend
   useEffect(() => {
     const controller = new AbortController()
 
@@ -88,12 +102,15 @@ function Explore() {
           },
         )
 
-        setRestaurants(response.data.restaurants)
-        setTotalResults(response.data.total_results)
+        setRestaurants(response.data.restaurants || [])
+        setTotalResults(response.data.total_results || 0)
+        setResultSource(response.data.source || 'Local Dataset')
+        setAttribution(response.data.attribution || '')
       } catch (err) {
         if (controller.signal.aborted) return
 
         console.error('Restaurant loading error:', err)
+
         setError(
           'Unable to load restaurants. Please check whether the backend is running.',
         )
@@ -109,7 +126,7 @@ function Explore() {
     return () => controller.abort()
   }, [search, city, minRating, page, requestVersion])
 
-  // Fetch city suggestions after the user enters 3 characters
+  // Fetch existing dataset city suggestions
   useEffect(() => {
     const query = cityInput.trim()
 
@@ -148,7 +165,7 @@ function Explore() {
           setCityLoading(false)
         }
       }
-    }, 300)
+    }, 400)
 
     return () => {
       window.clearTimeout(timer)
@@ -156,7 +173,7 @@ function Explore() {
     }
   }, [cityInput, city])
 
-  // Close city suggestions when clicking outside
+  // Close suggestions when clicking outside
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {
       if (
@@ -186,9 +203,23 @@ function Explore() {
     setShowSuggestions(true)
   }
 
+  // Select a city from the existing dataset
   function selectCity(suggestion: CitySuggestion) {
     setCity(suggestion.value)
     setCityInput(suggestion.city)
+    setSuggestions([])
+    setShowSuggestions(false)
+    setPage(1)
+  }
+
+  // Search any city globally using OpenStreetMap
+  function searchCityGlobally() {
+    const query = cityInput.trim()
+
+    if (query.length < 3) return
+
+    setCity(query)
+    setCityInput(query)
     setSuggestions([])
     setShowSuggestions(false)
     setPage(1)
@@ -211,6 +242,8 @@ function Explore() {
     if (!price) return 'Price unavailable'
     return '$'.repeat(Math.min(Math.max(price, 1), 4))
   }
+
+  const isGlobalResults = resultSource === 'OpenStreetMap'
 
   return (
     <>
@@ -242,7 +275,7 @@ function Explore() {
             />
           </div>
 
-          {/* City autocomplete */}
+          {/* City autocomplete and global search */}
           <div
             className="city-autocomplete"
             ref={cityContainerRef}
@@ -252,7 +285,7 @@ function Explore() {
 
               <input
                 type="text"
-                placeholder="Type 3 letters of a city..."
+                placeholder="Search any city worldwide..."
                 value={cityInput}
                 onChange={(event) =>
                   handleCityInput(event.target.value)
@@ -260,6 +293,16 @@ function Explore() {
                 onFocus={() => {
                   if (cityInput.trim().length >= 3 && !city) {
                     setShowSuggestions(true)
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === 'Enter' &&
+                    cityInput.trim().length >= 3 &&
+                    !city
+                  ) {
+                    event.preventDefault()
+                    searchCityGlobally()
                   }
                 }}
                 autoComplete="off"
@@ -288,33 +331,47 @@ function Explore() {
               cityInput.trim().length >= 3 &&
               !city && (
                 <div className="city-suggestions">
-                  {cityLoading ? (
+                  {cityLoading && (
                     <p className="city-suggestion-message">
-                      Searching cities...
-                    </p>
-                  ) : suggestions.length > 0 ? (
-                    suggestions.map((suggestion) => (
-                      <button
-                        type="button"
-                        key={suggestion.value}
-                        className="city-suggestion"
-                        onClick={() => selectCity(suggestion)}
-                      >
-                        <MapPinned size={18} />
-
-                        <span className="city-suggestion-info">
-                          <strong>{suggestion.city}</strong>
-                          <small>
-                            {suggestion.restaurant_count} restaurants
-                          </small>
-                        </span>
-                      </button>
-                    ))
-                  ) : (
-                    <p className="city-suggestion-message">
-                      No matching cities found in the dataset.
+                      Searching existing cities...
                     </p>
                   )}
+
+                  {suggestions.map((suggestion) => (
+                    <button
+                      type="button"
+                      key={suggestion.value}
+                      className="city-suggestion"
+                      onClick={() => selectCity(suggestion)}
+                    >
+                      <MapPinned size={18} />
+
+                      <span className="city-suggestion-info">
+                        <strong>{suggestion.city}</strong>
+                        <small>
+                          {suggestion.restaurant_count} restaurants in dataset
+                        </small>
+                      </span>
+                    </button>
+                  ))}
+
+                  {/* Global search option */}
+                  <button
+                    type="button"
+                    className="city-suggestion"
+                    onClick={searchCityGlobally}
+                  >
+                    <Globe size={18} />
+
+                    <span className="city-suggestion-info">
+                      <strong>
+                        Search "{cityInput.trim()}" globally
+                      </strong>
+                      <small>
+                        Discover restaurants using OpenStreetMap
+                      </small>
+                    </span>
+                  </button>
                 </div>
               )}
           </div>
@@ -337,9 +394,11 @@ function Explore() {
           </div>
         </section>
 
+        {/* Selected city */}
         {city && (
           <div className="selected-city">
             <MapPin size={16} />
+
             Showing restaurants in <strong>{cityInput}</strong>
 
             <button type="button" onClick={clearCity}>
@@ -352,6 +411,7 @@ function Explore() {
           <div className="results-heading">
             <div>
               <h2>Restaurants</h2>
+
               <p>
                 {totalResults.toLocaleString()} places found
               </p>
@@ -364,6 +424,7 @@ function Explore() {
                 className="loading-icon"
                 size={32}
               />
+
               <p>Finding restaurants for you...</p>
             </div>
           )}
@@ -386,77 +447,115 @@ function Explore() {
           {!loading && !error && restaurants.length === 0 && (
             <div className="explore-message">
               <UtensilsCrossed size={36} />
+
               <h3>No restaurants found</h3>
+
               <p>
-                Try adjusting your search, city or rating filters.
+                Try another city or adjust your search filters.
               </p>
             </div>
           )}
 
           {!loading && !error && restaurants.length > 0 && (
-            <div className="restaurant-grid">
-              {restaurants.map((restaurant) => (
-                <article
-                  className="restaurant-card"
-                  key={restaurant.restaurant_id}
-                >
-                  <div className="restaurant-card-visual">
-                    <UtensilsCrossed size={38} />
-                    <span className="price-badge">
-                      {getPriceLabel(restaurant.price_range)}
-                    </span>
-                  </div>
+            <>
+              <div className="restaurant-grid">
+                {restaurants.map((restaurant) => (
+                  <article
+                    className="restaurant-card"
+                    key={restaurant.restaurant_id}
+                  >
+                    <div className="restaurant-card-visual">
+                      <UtensilsCrossed size={38} />
 
-                  <div className="restaurant-card-content">
-                    <h3>{restaurant.restaurant_name}</h3>
-                    <p className="restaurant-cuisine">
-                      {restaurant.cuisine_text || 'Cuisine not available'}
-                    </p>
-
-                    <div className="restaurant-location">
-                      <MapPin size={15} />
-                      <span>
-                        {restaurant.locality_clean ||
-                          restaurant.city_clean ||
-                          'Location unavailable'}
+                      <span className="price-badge">
+                        {getPriceLabel(restaurant.price_range)}
                       </span>
                     </div>
 
-                    <div className="restaurant-card-footer">
-                      <span className="restaurant-rating">
-                        <Star size={16} fill="currentColor" />
-                        {restaurant.has_rating &&
-                        restaurant.rating_value != null
-                          ? restaurant.rating_value.toFixed(1)
-                          : 'Not rated'}
-                      </span>
+                    <div className="restaurant-card-content">
+                      <h3>{restaurant.restaurant_name}</h3>
 
-                      <Link to={`/restaurant/${restaurant.restaurant_id}`}>
-                        View details
-                      </Link>
+                      <p className="restaurant-cuisine">
+                        {restaurant.cuisine_text || 'Cuisine not available'}
+                      </p>
+
+                      <div className="restaurant-location">
+                        <MapPin size={15} />
+
+                        <span>
+                          {restaurant.locality_clean ||
+                            restaurant.city_clean ||
+                            'Location unavailable'}
+                        </span>
+                      </div>
+
+                      <div className="restaurant-card-footer">
+                        <span className="restaurant-rating">
+                          <Star size={16} fill="currentColor" />
+
+                          {restaurant.has_rating &&
+                          restaurant.rating_value != null
+                            ? restaurant.rating_value.toFixed(1)
+                            : 'Not rated'}
+                        </span>
+
+                        {restaurant.source === 'OpenStreetMap' &&
+                        restaurant.source_url ? (
+                          <a
+                            href={restaurant.source_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            View on map <ExternalLink size={14} />
+                          </a>
+                        ) : (
+                          <Link
+                            to={`/restaurant/${restaurant.restaurant_id}`}
+                          >
+                            View details
+                          </Link>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
-            </div>
+                  </article>
+                ))}
+              </div>
+
+              {/* OpenStreetMap attribution */}
+              {isGlobalResults && attribution && (
+                <p className="map-attribution">
+                  {attribution}
+                </p>
+              )}
+            </>
           )}
 
+          {/* Pagination */}
           {!loading && !error && totalPages > 1 && (
-            <nav className="pagination" aria-label="Restaurant pages">
+            <nav
+              className="pagination"
+              aria-label="Restaurant pages"
+            >
               <button
                 type="button"
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                onClick={() =>
+                  setPage((current) => Math.max(1, current - 1))
+                }
                 disabled={page === 1}
               >
                 Previous
               </button>
+
               <span>
                 Page {page} of {totalPages}
               </span>
+
               <button
                 type="button"
                 onClick={() =>
-                  setPage((current) => Math.min(totalPages, current + 1))
+                  setPage((current) =>
+                    Math.min(totalPages, current + 1)
+                  )
                 }
                 disabled={page >= totalPages}
               >
