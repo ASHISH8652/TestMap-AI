@@ -13,3 +13,4 @@ joblib
 python-dotenv
 pydantic
 google-genai
+httpx

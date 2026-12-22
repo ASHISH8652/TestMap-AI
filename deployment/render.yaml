@@ -5,10 +5,12 @@
     plan: free
     dockerContext: .
     dockerfilePath: ./backend/Dockerfile
-    healthCheckPath: /docs
+    healthCheckPath: /health
     envVars:
       - key: GEMINI_API_KEY
         sync: false
+      - key: FRONTEND_ORIGINS
+        value: https://tastemap-ai-frontend.onrender.com,http://localhost:5173
 
   - type: web
     name: tastemap-ai-frontend
